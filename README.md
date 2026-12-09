@@ -2,7 +2,7 @@
 
 ITU BDS MLOps 2026 exam project. A small CNN classifies images of pharmaceutical
 vials as **clean (0)** or **defective (1)**; the model is trained, validated and
-deployed to DigitalOcean App Platform by a Dagger (Go) pipeline orchestrated from
+deployed to Azure Container Apps by a Dagger (Go) pipeline orchestrated from
 GitHub Actions.
 
 - Assignment: [docs/TASK.md](docs/TASK.md)
