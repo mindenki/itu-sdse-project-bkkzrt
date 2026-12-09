@@ -91,11 +91,11 @@ the model score does not improve.
 
 ### GitHub workflow
 
-- **Pull request to `main`** runs the `check` job: `dagger call check` (lint, type check, Python and Go tests). 
-- **Push to `main`** runs the `pipeline` job: `dagger call run` (check, train, compare, validate, deploy if better).
-- **Manual run** (`workflow_dispatch`) runs the `pipeline` job too, with the options `force_deploy` and `reset_registry`.
+- **Pull request to `main`** runs the `check` job: `dagger call check` (lint, type check, Python and Go tests).
+- **Push to `main`** (a merged PR) runs `check`, then `train-gate`. The `pipeline` job (`dagger call run`: check, train, compare, validate, deploy if better) runs only if the merged PR has the `train` or `hotfix` label; otherwise training is skipped.
+- **Manual run** (`workflow_dispatch`) runs `check`, then the `pipeline` job directly, with the options `force_deploy` and `reset_registry`.
 
-Main runs are serialised (only one run on main happens at a time) and never cancelled (cancel-in-progress: false), because of the MLflow registry. Each main run restores the mlflow-state saved by the last successful run, trains, compares the new model against the Production model in that state, and saves it again.
+Main runs are serialised (only one run on main happens at a time) and never cancelled (cancel-in-progress: false), because of the MLflow registry. Each main run restores the mlflow-state saved by the last successful run on `main`, trains, compares the new model against the Production model in that state, and saves it again.
 The `mlflow-state` artifact (kept 90 days) is restored at the start and saved at the end. `reset_registry` starts from an empty registry if it has expired.
 
 ### Dagger functions
@@ -103,11 +103,11 @@ The `mlflow-state` artifact (kept 90 days) is restored at the start and saved at
 - `check`: `lint`, `typecheck`, `test` (pytest) and `go-test`; what pull requests must pass.
 - `train`: download the data, train the CNN, log to MLflow (`--epochs` / `--limit` for quick runs).
 - `compare`: compare with the Production model, promote if better, export it, validate it.
-- `serve-image`: build the serving image from `docker/Dockerfile.model-serve` with the model baked in.
+- `serve-image`: build the serving image from `vial_classifier/serving/Dockerfile` with the model baked in.
 - `smoke-test`: start a serving image and check its endpoints.
 - `with-azure`, `publish`, `deploy`, `verify-deployment`: set the Azure target, push the image
   to ACR, update the Container App, verify it.
-- `run`: the whole chain above.
+- `run`: the whole chain above; its outputs are written locally with `export --path out`.
 
 ### Promotion and validation
 
@@ -124,7 +124,7 @@ The exported pyfunc model is uploaded as the `model` artifact (7 days). Each run
 
 ## Deployment and monitoring
 
-The model is served by a Docker image (`docker/Dockerfile.model-serve`) on **Azure Container
+The model is served by a Docker image (`vial_classifier/serving/Dockerfile`) on **Azure Container
 Apps**, pulled from **Azure Container Registry**. The pipeline logs in to Azure with GitHub's
 OIDC token, so no password is stored. See [infra/azure/README.md](infra/azure/README.md) for the
 resources and settings.
