@@ -9,8 +9,8 @@
 //	promotion  compare with Production, validate, decide whether to deploy (notebook 02)
 //	serving    serving image
 //	smoke      smoke tests of a serving image or a deployed app
-//	hosting    publish to Azure Container Registry, deploy to Azure Container Apps
-//	azure      Azure login (GitHub OIDC), registry token, app update
+//	hosting    publish to GitHub Container Registry, deploy to Azure Container Apps
+//	azure      Azure login (GitHub OIDC), app update
 //	pipeline   the whole chain (run)
 //	config     settings the packages share
 //
@@ -34,7 +34,9 @@ import (
 type VialPipeline struct {
 	// The repository (without local outputs, virtualenvs and downloaded images)
 	Source *dagger.Directory
-	// Where to publish and deploy (set with with-azure; none means no deployment)
+	// Where to push the serving image (set with with-registry)
+	Registry *RegistryTarget
+	// Where to deploy (set with with-azure; none means no deployment)
 	Azure *AzureTarget
 }
 
@@ -174,19 +176,48 @@ func (m *VialPipeline) VerifyDeployment(
 }
 
 // ---------------------------------------------------------------------------------
-// Hosting: Azure Container Registry + Azure Container Apps
+// Hosting: GitHub Container Registry + Azure Container Apps
 // ---------------------------------------------------------------------------------
 
-// Where to publish and deploy the serving image
+// Where to push the serving image
+type RegistryTarget struct {
+	// Image repository, e.g. ghcr.io/mindenki/itu-sdse-project-bkkzrt/model-serve
+	Repository string
+	// Image tag, e.g. sha-<commit>
+	Tag string
+	// Login for the push
+	Username string
+	Password *dagger.Secret
+}
+
+// Set the registry used by Publish and Run. In GitHub Actions: the workflow's
+// GITHUB_TOKEN (with `packages: write`) as the password and github.actor as the user.
+func (m *VialPipeline) WithRegistry(
+	// Image repository, e.g. ghcr.io/mindenki/itu-sdse-project-bkkzrt/model-serve
+	repository string,
+	// User name for the push, e.g. the GitHub actor
+	username string,
+	// Password or token for the push: env://GH_TOKEN
+	password *dagger.Secret,
+	// Image tag, e.g. sha-<commit>
+	// +default="latest"
+	tag string,
+) *VialPipeline {
+	m.Registry = &RegistryTarget{
+		Repository: repository,
+		Tag:        tag,
+		Username:   username,
+		Password:   password,
+	}
+	return m
+}
+
+// Where to deploy the serving image
 type AzureTarget struct {
-	// ACR login server, e.g. bkkzrtacr.azurecr.io
-	Registry string
-	// Resource group that holds the registry and the Container App
+	// Resource group that holds the Container App
 	ResourceGroup string
 	// Name of the Container App
 	ContainerApp string
-	// Image tag, e.g. sha-<commit>
-	Tag string
 	// The managed identity the pipeline logs in as
 	TenantID       string
 	SubscriptionID string
@@ -196,12 +227,10 @@ type AzureTarget struct {
 	OidcRequestToken *dagger.Secret
 }
 
-// Set the Azure deployment target used by Publish, Deploy and Run. Works only inside a
-// GitHub Actions job with `id-token: write`, which provides the OIDC token endpoint.
+// Set the Azure deployment target used by Deploy and Run. Works only inside a GitHub
+// Actions job with `id-token: write`, which provides the OIDC token endpoint.
 func (m *VialPipeline) WithAzure(
-	// ACR login server, e.g. bkkzrtacr.azurecr.io
-	registry string,
-	// Resource group that holds the registry and the Container App
+	// Resource group that holds the Container App
 	resourceGroup string,
 	// Name of the Container App
 	containerApp string,
@@ -215,15 +244,10 @@ func (m *VialPipeline) WithAzure(
 	oidcRequestUrl *dagger.Secret,
 	// Bearer token for that endpoint: env://ACTIONS_ID_TOKEN_REQUEST_TOKEN
 	oidcRequestToken *dagger.Secret,
-	// Image tag, e.g. sha-<commit>
-	// +default="latest"
-	tag string,
 ) *VialPipeline {
 	m.Azure = &AzureTarget{
-		Registry:         registry,
 		ResourceGroup:    resourceGroup,
 		ContainerApp:     containerApp,
-		Tag:              tag,
 		TenantID:         tenantId,
 		SubscriptionID:   subscriptionId,
 		ClientID:         clientId,
@@ -233,8 +257,9 @@ func (m *VialPipeline) WithAzure(
 	return m
 }
 
-// Build the serving image (linux/amd64), smoke-test it and push it to ACR. Returns the
-// pushed image as repository@digest (the form Container Apps accepts).
+// Build the serving image (linux/amd64), smoke-test it and push it to the registry set
+// with with-registry. Returns the pushed image as repository@digest (the form Container
+// Apps accepts).
 // +cache="never"
 func (m *VialPipeline) Publish(
 	ctx context.Context,
@@ -245,11 +270,10 @@ func (m *VialPipeline) Publish(
 	// Test images for the smoke test (data/raw/images/test, with its metadata.csv)
 	testImages *dagger.Directory,
 ) (string, error) {
-	target, err := m.target()
-	if err != nil {
-		return "", err
+	if m.Registry == nil {
+		return "", errNoRegistry
 	}
-	return hosting.Publish(ctx, *target, m.Source, model, baseline, testImages)
+	return hosting.Publish(ctx, hosting.Registry(*m.Registry), m.Source, model, baseline, testImages)
 }
 
 // Point the Container App at the image, then verify the deployment: wait until the app
@@ -281,14 +305,18 @@ func (m *VialPipeline) target() (*hosting.Target, error) {
 	return &t, nil
 }
 
-var errNoTarget = errors.New("no deployment target: call with-azure first")
+var (
+	errNoTarget   = errors.New("no deployment target: call with-azure first")
+	errNoRegistry = errors.New("no registry: call with-registry first")
+)
 
 // ---------------------------------------------------------------------------------
 // The whole pipeline
 // ---------------------------------------------------------------------------------
 
 // Check, train, compare with the deployed model, validate, and deploy if the new model
-// is better (or if forceDeploy is set) and a target was set with with-azure.
+// is better (or if forceDeploy is set) and a target was set with with-azure (the image
+// is pushed to the registry set with with-registry).
 // Returns the outputs of Compare plus deployment.json (export them with
 // `export --path out`).
 // +cache="never"
@@ -315,6 +343,10 @@ func (m *VialPipeline) Run(
 		Epochs:      epochs,
 		Limit:       limit,
 		ForceDeploy: forceDeploy,
+	}
+	if m.Registry != nil {
+		r := hosting.Registry(*m.Registry)
+		options.Registry = &r
 	}
 	if m.Azure != nil {
 		options.Target, _ = m.target()

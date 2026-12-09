@@ -28,8 +28,8 @@ Based on the [Cookiecutter Data Science](https://cookiecutter-data-science.drive
 │   ├── promotion          <- Compare with Production, validate, decide whether to deploy (notebook 02)
 │   ├── serving            <- Serving image
 │   ├── smoke              <- Smoke tests of a serving image or a deployed app
-│   ├── hosting            <- Publish to Azure Container Registry, deploy to Azure Container Apps
-│   ├── azure              <- Azure login (GitHub OIDC), registry token, app update
+│   ├── hosting            <- Publish to GitHub Container Registry, deploy to Azure Container Apps
+│   ├── azure              <- Azure login (GitHub OIDC), app update
 │   ├── pipeline           <- The whole chain (`dagger call run`)
 │   ├── config             <- Settings the packages share (images, paths, port)
 │   └── tests              <- Go tests of the packages (go test)
@@ -105,8 +105,7 @@ The `mlflow-state` artifact (kept 90 days) is restored at the start and saved at
 - `compare`: compare with the Production model, promote if better, export it, validate it.
 - `serve-image`: build the serving image from `vial_classifier/serving/Dockerfile` with the model baked in.
 - `smoke-test`: start a serving image and check its endpoints.
-- `with-azure`, `publish`, `deploy`, `verify-deployment`: set the Azure target, push the image
-  to ACR, update the Container App, verify it.
+- `with-registry`, `with-azure`, `publish`, `deploy`, `verify-deployment`: set the registry and the Azure target, push the image to GHCR, update the Container App, verify it.
 - `run`: the whole chain above; its outputs are written locally with `export --path out`.
 
 ### Promotion and validation
@@ -125,14 +124,12 @@ The exported pyfunc model is uploaded as the `model` artifact (7 days). Each run
 ## Deployment and monitoring
 
 The model is served by a Docker image (`vial_classifier/serving/Dockerfile`) on **Azure Container
-Apps**, pulled from **Azure Container Registry**. The pipeline logs in to Azure with GitHub's
-OIDC token, so no password is stored. See [infra/azure/README.md](infra/azure/README.md) for the
-resources and settings.
+Apps**, pulled from the **GitHub Container Registry** (a public package). The pipeline pushes with the workflow's `GITHUB_TOKEN` and logs in to Azure with GitHub's OIDC token, so no password is stored. See [infra/azure/README.md](infra/azure/README.md) for the resources and settings.
 
 On a deploy the pipeline:
 
 1. builds the image for `linux/amd64` and smoke-tests it before it leaves the pipeline;
-2. pushes it to ACR as `model-serve:sha-<commit>`;
+2. pushes it to `ghcr.io/mindenki/itu-sdse-project-bkkzrt/model-serve:sha-<commit>`;
 3. points the Container App at the image by digest (`repo@sha256:...`);
 4. waits until the live app reports the new model version on `/version`, then smoke-tests it.
 

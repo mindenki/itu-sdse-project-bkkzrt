@@ -1,41 +1,16 @@
 package tests
 
 import (
-	"bytes"
 	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strings"
 	"testing"
-	"time"
 
 	"dagger/vial-pipeline/azure"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/appcontainers/armappcontainers/v3"
 )
-
-type fakeCredential struct {
-	token string
-	err   error
-}
-
-func (c fakeCredential) GetToken(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {
-	if c.err != nil {
-		return azcore.AccessToken{}, c.err
-	}
-	return azcore.AccessToken{Token: c.token, ExpiresOn: time.Now().Add(time.Hour)}, nil
-}
-
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
-	return f(request)
-}
 
 func TestGitHubOIDCToken(t *testing.T) {
 	t.Run("returns token with Azure audience and bearer authorization", func(t *testing.T) {
@@ -88,37 +63,6 @@ func TestGitHubOIDCToken(t *testing.T) {
 			t.Error("GitHubOIDCToken() error = nil, want error")
 		}
 	})
-}
-
-func TestACRRefreshToken(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
-		if request.Method != http.MethodPost {
-			t.Errorf("method = %s, want POST", request.Method)
-		}
-		if request.URL.String() != "https://example.azurecr.io/oauth2/exchange" {
-			t.Errorf("URL = %s", request.URL)
-		}
-		body, _ := io.ReadAll(request.Body)
-		form, _ := url.ParseQuery(string(body))
-		if form.Get("access_token") != "entra-token" || form.Get("tenant") != "tenant-id" {
-			t.Errorf("unexpected ACR exchange form: %s", form.Encode())
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Body:       io.NopCloser(bytes.NewBufferString(`{"refresh_token":"acr-token"}`)),
-			Header:     make(http.Header),
-		}, nil
-	})}
-
-	got, err := azure.ACRRefreshToken(
-		context.Background(), client, fakeCredential{token: "entra-token"}, "tenant-id", "example.azurecr.io",
-	)
-	if err != nil {
-		t.Fatalf("ACRRefreshToken() error = %v", err)
-	}
-	if got != "acr-token" {
-		t.Errorf("ACRRefreshToken() = %q, want acr-token", got)
-	}
 }
 
 func TestUpdateForImage(t *testing.T) {
@@ -176,31 +120,5 @@ func TestURL(t *testing.T) {
 
 	if _, err := azure.URL(armappcontainers.ContainerApp{}); err == nil {
 		t.Error("URL() error = nil, want error for app without ingress FQDN")
-	}
-}
-
-func TestACRRefreshTokenReportsCredentialFailure(t *testing.T) {
-	_, err := azure.ACRRefreshToken(
-		context.Background(), http.DefaultClient, fakeCredential{err: io.EOF}, "tenant-id", "example.azurecr.io",
-	)
-	if err == nil || !strings.Contains(err.Error(), "acquire Entra ID token") {
-		t.Errorf("ACRRefreshToken() error = %v, want credential failure", err)
-	}
-}
-
-func TestACRRefreshTokenReportsExchangeFailure(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
-		return &http.Response{
-			StatusCode: http.StatusUnauthorized,
-			Body:       io.NopCloser(bytes.NewBufferString("registry denied access")),
-			Header:     make(http.Header),
-		}, nil
-	})}
-
-	_, err := azure.ACRRefreshToken(
-		context.Background(), client, fakeCredential{token: "entra-token"}, "tenant-id", "example.azurecr.io",
-	)
-	if err == nil || !strings.Contains(err.Error(), "ACR exchange returned 401") {
-		t.Errorf("ACRRefreshToken() error = %v, want ACR exchange failure", err)
 	}
 }

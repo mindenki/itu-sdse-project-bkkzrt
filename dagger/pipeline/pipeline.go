@@ -26,6 +26,8 @@ type Options struct {
 	Epochs, Limit int
 	// Deploy even if the model is not better
 	ForceDeploy bool
+	// Where to push the serving image; needed when Target is set
+	Registry *hosting.Registry
 	// Where to deploy; nil means no deployment
 	Target *hosting.Target
 }
@@ -58,11 +60,14 @@ func Run(ctx context.Context, o Options) (*dagger.Directory, error) {
 		fmt.Println("No deployment target set (with-azure): skipping the deploy.")
 		return compared, nil
 	}
+	if o.Registry == nil {
+		return nil, fmt.Errorf("a deployment target is set but no registry: call with-registry too")
+	}
 
 	// models/model is always the Production model. Training is deterministic, so this
 	// run's drift baseline matches it even when a forced deploy keeps an older version.
 	testImages := compared.Directory(config.TestImagesDir)
-	image, err := hosting.Publish(ctx, *o.Target, o.Source,
+	image, err := hosting.Publish(ctx, *o.Registry, o.Source,
 		compared.Directory("models/model"), compared.File("artifacts/drift_baseline_stats.json"), testImages)
 	if err != nil {
 		return nil, err

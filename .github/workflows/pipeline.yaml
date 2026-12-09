@@ -28,6 +28,7 @@ permissions:
   actions: read # download the MLflow state of the previous main run
   pull-requests: read # read the merged PR's labels
   id-token: write # log in to Azure with GitHub's OIDC token (no password stored)
+  packages: write # push the serving image to ghcr.io
 
 # Main runs build on each other's model registry: one at a time, never cancelled.
 # A new push to a pull request cancels its previous run.
@@ -114,8 +115,12 @@ jobs:
         with:
           version: ${{ env.DAGGER_VERSION }}
           call: >-
+            with-registry
+            --repository ghcr.io/${{ github.repository }}/model-serve
+            --username ${{ github.actor }}
+            --password env://GH_TOKEN
+            --tag sha-${{ github.sha }}
             with-azure
-            --registry ${{ vars.AZURE_REGISTRY }}
             --resource-group ${{ vars.AZURE_RESOURCE_GROUP }}
             --container-app ${{ vars.AZURE_CONTAINER_APP }}
             --tenant-id ${{ secrets.AZURE_TENANT_ID }}
@@ -123,7 +128,6 @@ jobs:
             --client-id ${{ secrets.AZURE_CLIENT_ID }}
             --oidc-request-url env://ACTIONS_ID_TOKEN_REQUEST_URL
             --oidc-request-token env://ACTIONS_ID_TOKEN_REQUEST_TOKEN
-            --tag sha-${{ github.sha }}
             run --state mlflow-state
             --force-deploy=${{ inputs.force_deploy || steps.hotfix.outputs.found == 'true' }}
             export --path out

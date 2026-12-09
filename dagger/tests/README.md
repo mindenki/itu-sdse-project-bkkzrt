@@ -11,7 +11,7 @@ the logic lives in one package per subdomain, and the tests import those:
 |---|---|---|
 | `dagger/vial-pipeline/promotion` | Reads the comparison result, validation gate, `ShouldDeploy` | `ShouldDeploy` with plain `Decision` values |
 | `dagger/vial-pipeline/smoke` | HTTP checks of a serving app (`Tester`), test image choice (`PickSample`) | `net/http/httptest` server that plays the app |
-| `dagger/vial-pipeline/azure` | GitHub OIDC token, ACR push token, Container App update | `httptest` servers for GitHub/ACR, a fake `azcore.TokenCredential`, plain `armappcontainers.ContainerApp` values |
+| `dagger/vial-pipeline/azure` | GitHub OIDC token, Container App update | `httptest` servers for GitHub, plain `armappcontainers.ContainerApp` values |
 | `checks`, `training`, `serving`, `hosting`, `pipeline` | Containers and calls to Dagger and Azure | Mostly covered by running the pipeline; tests can run containers, since `go-test` gives them a Dagger session |
 
 Name files after the package they test (`smoke_test.go`, `azure_test.go`, ...) and use

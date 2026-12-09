@@ -1,6 +1,5 @@
 // Package azure holds the pipeline's Azure logic: logging in as the managed identity
-// with GitHub's OIDC token, getting a push token for the container registry (ACR), and
-// preparing the Container App update for a new image. The Dagger functions Publish and
+// with GitHub's OIDC token and preparing the Container App update for a new image. The Dagger functions Publish and
 // Deploy (hosting.go) use it; it has no Dagger dependency, so it can be tested with
 // net/http/httptest and fake credentials.
 package azure
@@ -15,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/appcontainers/armappcontainers/v3"
@@ -69,53 +67,6 @@ func Credential(
 	tenantID, clientID string, assertion func(context.Context) (string, error),
 ) (azcore.TokenCredential, error) {
 	return azidentity.NewClientAssertionCredential(tenantID, clientID, assertion, nil)
-}
-
-// Exchange an Entra ID token for an ACR refresh token, the password for pushing images
-// (user name 00000000-0000-0000-0000-000000000000)
-func ACRRefreshToken(
-	ctx context.Context, client *http.Client, cred azcore.TokenCredential, tenantID, registry string,
-) (string, error) {
-	aadToken, err := cred.GetToken(ctx, policy.TokenRequestOptions{
-		Scopes: []string{"https://management.azure.com/.default"},
-	})
-	if err != nil {
-		return "", fmt.Errorf("acquire Entra ID token: %w", err)
-	}
-
-	form := url.Values{
-		"grant_type":   {"access_token"},
-		"service":      {registry},
-		"tenant":       {tenantID},
-		"access_token": {aadToken.Token},
-	}
-	exchangeURL := fmt.Sprintf("https://%s/oauth2/exchange", registry)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, exchangeURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("ACR exchange returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-
-	var payload struct {
-		RefreshToken string `json:"refresh_token"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return "", fmt.Errorf("decode ACR refresh token: %w", err)
-	}
-	if payload.RefreshToken == "" {
-		return "", fmt.Errorf("ACR exchange returned an empty refresh token")
-	}
-	return payload.RefreshToken, nil
 }
 
 // The update that points an app at a new image and sends ingress traffic to port.
