@@ -85,16 +85,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # mlflow-state/ never enters git: each successful main run saves it as an artifact
-      # and the next run restores it, so the new model is compared with the deployed one.
-      # An empty directory means an empty registry.
-      - name: Restore the MLflow state of the last successful main run
+      # mlflow-state/ never enters git: each training run on main saves it as an artifact
+      # and the next one restores it, so the new model is compared with the deployed one.
+      # Looks up the newest artifact itself rather than the newest successful run.
+      # An empty directory means an empty registry
+      - name: Restore the MLflow state of the last training run
         run: |
           mkdir -p mlflow-state
           if [ "${{ inputs.reset_registry }}" = "true" ]; then exit 0; fi
-          for run_id in $(gh run list --workflow pipeline.yaml --branch main --status success --limit 20 --json databaseId --jq '.[].databaseId'); do
-            if gh run download "$run_id" --name mlflow-state --dir mlflow-state; then break; fi
-          done
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mlflow-state&per_page=100" \
+            --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main")] | max_by(.created_at) | .workflow_run.id // empty')
+          if [ -z "$run_id" ]; then
+            echo "::error::No mlflow-state artifact found (expired?). Run the workflow manually with reset_registry to start over."
+            exit 1
+          fi
+          echo "Restoring the MLflow state of run $run_id"
+          gh run download "$run_id" --name mlflow-state --dir mlflow-state
 
       - name: Check whether the merged pull request has the hotfix label
         id: hotfix
