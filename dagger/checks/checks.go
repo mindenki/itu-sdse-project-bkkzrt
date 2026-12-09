@@ -4,8 +4,10 @@ package checks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"dagger/vial-pipeline/config"
 	"dagger/vial-pipeline/internal/dagger"
@@ -71,7 +73,8 @@ func GoTest(ctx context.Context, module *dagger.Directory) (string, error) {
 		Stdout(ctx)
 }
 
-// Run every check, stopping at the first failure. Add new checks to the list.
+// Run every check at the same time and report all failures. Add new checks to the list.
+// The Python checks share one DevEnv: Dagger builds it once, however many use it.
 func All(ctx context.Context, source, module *dagger.Directory) (string, error) {
 	checks := []struct {
 		name string
@@ -82,13 +85,24 @@ func All(ctx context.Context, source, module *dagger.Directory) (string, error) 
 		{"python tests (pytest, tests/)", func(ctx context.Context) (string, error) { return PyTest(ctx, source) }},
 		{"go tests (go test, dagger/tests/)", func(ctx context.Context) (string, error) { return GoTest(ctx, module) }},
 	}
-	var report strings.Builder
-	for _, check := range checks {
-		out, err := check.run(ctx)
-		if err != nil {
-			return "", fmt.Errorf("%s failed: %w", check.name, err)
-		}
-		fmt.Fprintf(&report, "== %s\n%s\n", check.name, strings.TrimSpace(out))
+
+	outputs := make([]string, len(checks))
+	failures := make([]error, len(checks))
+	var wg sync.WaitGroup
+	for i, check := range checks {
+		wg.Go(func() {
+			out, err := check.run(ctx)
+			if err != nil {
+				failures[i] = fmt.Errorf("%s failed: %w", check.name, err)
+				return
+			}
+			outputs[i] = fmt.Sprintf("== %s\n%s\n", check.name, strings.TrimSpace(out))
+		})
 	}
-	return report.String(), nil
+	wg.Wait()
+
+	if err := errors.Join(failures...); err != nil {
+		return "", err
+	}
+	return strings.Join(outputs, ""), nil
 }
