@@ -112,9 +112,9 @@ The `mlflow-state` artifact (kept 90 days) is restored at the start and saved at
 
 1. **Train** - the best run is the one with the highest test F1-score.
 2. **Compare** (`scripts/compare_models.py`) - the candidate's test F1 is compared with the Production model's. A better model is promoted to Production; otherwise Production is kept.
-The outcome is written to `decision.json`.
+   The outcome is written to `decision.json`.
 3. **Validate** (`scripts/validate_model.py`) - the exported model predicts the 10 held-out
-test images and must reproduce `tests/fixtures/expected_predictions.csv`: same classes and confidences within 1e-3. A failure stops the pipeline - ``promotion.CheckValidation`` returns an error if validation fails, so run stops before publishing or deploying anything.
+   test images and must reproduce `tests/fixtures/expected_predictions.csv`: same classes and confidences within 1e-3. A failure stops the pipeline - `promotion.CheckValidation` returns an error if validation fails, so run stops before publishing or deploying anything.
 4. **Deploy** - only if the model was promoted, a manual run set `force_deploy`, or the merged pull request has the `hotfix` label (for serving-code changes that keep the same model).
 
 ### Artifacts
@@ -146,4 +146,4 @@ Live app: https://bkk-zrt.whitedesert-e136af64.swedencentral.azurecontainerapps.
 
 The wrapper logs every prediction (confidence and class). `/drift` compares the last N days with the baseline statistics computed at training time, using two-sample KS tests on the confidences and on the predicted-class distribution (p < 0.05 means drift). Shift of the mean confidence above 0.1 counts as drift, too.
 
-Retraining is **not triggered automatically** yet: when `/drift` reports `overall_drift_detected`, run the `Pipeline` workflow manually (Actions → Run workflow). 
+Retraining is **not triggered automatically** yet: when `/drift` reports `overall_drift_detected`, run the `Pipeline` workflow manually (Actions → Run workflow).
