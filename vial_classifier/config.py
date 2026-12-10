@@ -48,6 +48,10 @@ S3_TEST_PREFIX = "test/"
 # --- Training -----------------------------------------------------------------
 NUM_EPOCHS = 5
 BATCH_SIZE = 32
+# DataLoader worker processes. This changes the trained model, not just the speed: each
+# worker draws the augmentations from its own random stream. The course's reference model
+# was trained with 2 (src/ pipeline); the notebook's 0 only works around notebook pickling.
+NUM_WORKERS = 2
 LEARNING_RATE = 0.0003
 THRESHOLD = 0.5
 EARLY_STOP_PATIENCE = 2
