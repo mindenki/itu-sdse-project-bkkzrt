@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "validate_model.py"
+from vial_classifier.config import PROJ_ROOT
+
+SCRIPT = PROJ_ROOT / "scripts" / "validate_model.py"
 spec = importlib.util.spec_from_file_location("validate_model", SCRIPT)
 assert spec is not None and spec.loader is not None
 validate_model = importlib.util.module_from_spec(spec)
