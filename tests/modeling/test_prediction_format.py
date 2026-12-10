@@ -9,18 +9,18 @@ CI's model validation depends on.
 import csv
 import importlib.util
 import json
-from pathlib import Path
 
 import mlflow.pyfunc
 from PIL import Image
 import pytest
 import torch
 
+from vial_classifier.config import PROJ_ROOT
 from vial_classifier.modeling.model import SimpleCNN
 from vial_classifier.modeling.predict import predict_images
 from vial_classifier.modeling.wrapper import SimpleLoggingWrapper
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "validate_model.py"
+SCRIPT = PROJ_ROOT / "scripts" / "validate_model.py"
 spec = importlib.util.spec_from_file_location("validate_model", SCRIPT)
 assert spec is not None and spec.loader is not None
 validate_model = importlib.util.module_from_spec(spec)
