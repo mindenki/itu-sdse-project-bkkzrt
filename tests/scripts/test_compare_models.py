@@ -6,7 +6,9 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "compare_models.py"
+from vial_classifier.config import PROJ_ROOT
+
+SCRIPT = PROJ_ROOT / "scripts" / "compare_models.py"
 spec = importlib.util.spec_from_file_location("compare_models", SCRIPT)
 assert spec is not None and spec.loader is not None
 compare_models = importlib.util.module_from_spec(spec)
