@@ -218,8 +218,8 @@ def create_dataloaders(
     val_data = GlassVialDataset(list(val_paths), list(val_labels), val_transforms)
     test_data = GlassVialDataset(list(test_paths), list(test_labels), val_transforms)
 
-    # num_workers=0 is kept for parity with the notebook's random number sequence
-    loader_args = {"batch_size": batch_size, "num_workers": 0, "pin_memory": True}
+    # The number of workers changes the random streams, and so the model (see config.py)
+    loader_args = {"batch_size": batch_size, "num_workers": config.NUM_WORKERS, "pin_memory": True}
     train_loader = DataLoader(train_data, shuffle=True, **loader_args)
     val_loader = DataLoader(val_data, shuffle=False, **loader_args)
     test_loader = DataLoader(test_data, shuffle=False, **loader_args)
