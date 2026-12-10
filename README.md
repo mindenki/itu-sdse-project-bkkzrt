@@ -2,7 +2,7 @@
 
 ITU BDS MLOps 2026 exam project. A small CNN classifies images of pharmaceutical
 vials as **clean (0)** or **defective (1)**; the model is trained, validated and
-deployed to DigitalOcean App Platform by a Dagger (Go) pipeline orchestrated from
+deployed to Azure Container Apps by a Dagger (Go) pipeline orchestrated from
 GitHub Actions.
 
 - Assignment: [docs/TASK.md](docs/TASK.md)
@@ -28,8 +28,8 @@ Based on the [Cookiecutter Data Science](https://cookiecutter-data-science.drive
 │   ├── promotion          <- Compare with Production, validate, decide whether to deploy (notebook 02)
 │   ├── serving            <- Serving image
 │   ├── smoke              <- Smoke tests of a serving image or a deployed app
-│   ├── hosting            <- Publish to Azure Container Registry, deploy to Azure Container Apps
-│   ├── azure              <- Azure login (GitHub OIDC), registry token, app update
+│   ├── hosting            <- Publish to GitHub Container Registry, deploy to Azure Container Apps
+│   ├── azure              <- Azure login (GitHub OIDC), app update
 │   ├── pipeline           <- The whole chain (`dagger call run`)
 │   ├── config             <- Settings the packages share (images, paths, port)
 │   └── tests              <- Go tests of the packages (go test)
@@ -105,17 +105,16 @@ The `mlflow-state` artifact (kept 90 days) is restored at the start and saved at
 - `compare`: compare with the Production model, promote if better, export it, validate it.
 - `serve-image`: build the serving image from `vial_classifier/serving/Dockerfile` with the model baked in.
 - `smoke-test`: start a serving image and check its endpoints.
-- `with-azure`, `publish`, `deploy`, `verify-deployment`: set the Azure target, push the image
-  to ACR, update the Container App, verify it.
+- `with-registry`, `with-azure`, `publish`, `deploy`, `verify-deployment`: set the registry and the Azure target, push the image to GHCR, update the Container App, verify it.
 - `run`: the whole chain above; its outputs are written locally with `export --path out`.
 
 ### Promotion and validation
 
 1. **Train** - the best run is the one with the highest test F1-score.
 2. **Compare** (`scripts/compare_models.py`) - the candidate's test F1 is compared with the Production model's. A better model is promoted to Production; otherwise Production is kept.
-The outcome is written to `decision.json`.
+   The outcome is written to `decision.json`.
 3. **Validate** (`scripts/validate_model.py`) - the exported model predicts the 10 held-out
-test images and must reproduce `tests/fixtures/expected_predictions.csv`: same classes and confidences within 1e-3. A failure stops the pipeline - ``promotion.CheckValidation`` returns an error if validation fails, so run stops before publishing or deploying anything.
+   test images and must reproduce `tests/fixtures/expected_predictions.csv`: same classes and confidences within 1e-3. A failure stops the pipeline - `promotion.CheckValidation` returns an error if validation fails, so run stops before publishing or deploying anything.
 4. **Deploy** - only if the model was promoted, a manual run set `force_deploy`, or the merged pull request has the `hotfix` label (for serving-code changes that keep the same model).
 
 ### Artifacts
@@ -125,14 +124,12 @@ The exported pyfunc model is uploaded as the `model` artifact (7 days). Each run
 ## Deployment and monitoring
 
 The model is served by a Docker image (`vial_classifier/serving/Dockerfile`) on **Azure Container
-Apps**, pulled from **Azure Container Registry**. The pipeline logs in to Azure with GitHub's
-OIDC token, so no password is stored. See [infra/azure/README.md](infra/azure/README.md) for the
-resources and settings.
+Apps**, pulled from the **GitHub Container Registry** (a public package). The pipeline pushes with the workflow's `GITHUB_TOKEN` and logs in to Azure with GitHub's OIDC token, so no password is stored. See [infra/azure/README.md](infra/azure/README.md) for the resources and settings.
 
 On a deploy the pipeline:
 
 1. builds the image for `linux/amd64` and smoke-tests it before it leaves the pipeline;
-2. pushes it to ACR as `model-serve:sha-<commit>`;
+2. pushes it to `ghcr.io/mindenki/itu-sdse-project-bkkzrt/model-serve:sha-<commit>`;
 3. points the Container App at the image by digest (`repo@sha256:...`);
 4. waits until the live app reports the new model version on `/version`, then smoke-tests it.
 
@@ -149,4 +146,4 @@ Live app: https://bkk-zrt.whitedesert-e136af64.swedencentral.azurecontainerapps.
 
 The wrapper logs every prediction (confidence and class). `/drift` compares the last N days with the baseline statistics computed at training time, using two-sample KS tests on the confidences and on the predicted-class distribution (p < 0.05 means drift). Shift of the mean confidence above 0.1 counts as drift, too.
 
-Retraining is **not triggered automatically** yet: when `/drift` reports `overall_drift_detected`, run the `Pipeline` workflow manually (Actions → Run workflow). 
+Retraining is **not triggered automatically** yet: when `/drift` reports `overall_drift_detected`, run the `Pipeline` workflow manually (Actions → Run workflow).

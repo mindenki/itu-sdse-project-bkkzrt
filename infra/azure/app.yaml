@@ -2,13 +2,6 @@ name: bkk-zrt
 type: Microsoft.App/containerApps
 location: Sweden Central
 
-# The app pulls images from the registry as this identity (AcrPull on the registry)
-identity:
-  type: UserAssigned
-  userAssignedIdentities:
-    /subscriptions/__SUBSCRIPTION_ID__/resourceGroups/bkk-zrt/providers/Microsoft.ManagedIdentity/userAssignedIdentities/bkk-zrt-pull:
-      {}
-
 properties:
   managedEnvironmentId: /subscriptions/__SUBSCRIPTION_ID__/resourceGroups/bkk-zrt/providers/Microsoft.App/managedEnvironments/bkk-zrt-env
 
@@ -19,14 +12,11 @@ properties:
       targetPort: 5001
       transport: auto
       allowInsecure: false
-    registries:
-      - server: __REGISTRY__
-        identity: /subscriptions/__SUBSCRIPTION_ID__/resourceGroups/bkk-zrt/providers/Microsoft.ManagedIdentity/userAssignedIdentities/bkk-zrt-pull
 
   template:
     containers:
       - name: bkk-zrt
-        image: __IMAGE__
+        image: __IMAGE__ # public, e.g. ghcr.io/mindenki/itu-sdse-project-bkkzrt/model-serve@sha256:...
         resources:
           cpu: 1.0
           memory: 2Gi

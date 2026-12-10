@@ -1,10 +1,12 @@
-// Package hosting publishes the serving image to Azure Container Registry (ACR) and
-// deploys it to Azure Container Apps.
+// Package hosting publishes the serving image to the GitHub Container Registry (GHCR)
+// and deploys it to Azure Container Apps.
 //
-// The Azure resources are created once by hand (see infra/azure/README.md). The
-// pipeline has no password for Azure: it authenticates as the managed identity
-// bkk-zrt-github with an OIDC token that GitHub issues to the workflow run. Azure
-// accepts those tokens only from runs on main (a federated credential on the identity).
+// The push logs in with the workflow's own GITHUB_TOKEN. The image is public, so Azure
+// pulls it without credentials. The Azure resources are created once by hand (see
+// infra/azure/README.md). The pipeline has no password for Azure: it authenticates as
+// the managed identity bkk-zrt-github with an OIDC token that GitHub issues to the
+// workflow run. Azure accepts those tokens only from runs on main (a federated
+// credential on the identity).
 package hosting
 
 import (
@@ -23,23 +25,23 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/appcontainers/armappcontainers/v3"
 )
 
-var dag = dagger.Connect()
+// Where to push the serving image, and how to log in
+type Registry struct {
+	// Image repository, e.g. ghcr.io/mindenki/itu-sdse-project-bkkzrt/model-serve
+	Repository string
+	// Image tag, e.g. sha-<commit>
+	Tag string
+	// Login for the push (in GitHub Actions: github.actor and GITHUB_TOKEN)
+	Username string
+	Password *dagger.Secret
+}
 
-const (
-	serveImageRepo = "model-serve"
-	acrTokenUser   = "00000000-0000-0000-0000-000000000000"
-)
-
-// Where to publish and deploy, and how to log in
+// Where to deploy, and how to log in to Azure
 type Target struct {
-	// ACR login server, e.g. bkkzrtacr.azurecr.io
-	Registry string
-	// Resource group that holds the registry and the Container App
+	// Resource group that holds the Container App
 	ResourceGroup string
 	// Name of the Container App
 	ContainerApp string
-	// Image tag, e.g. sha-<commit>
-	Tag string
 	// The managed identity the pipeline logs in as
 	TenantID       string
 	SubscriptionID string
@@ -49,10 +51,11 @@ type Target struct {
 	OidcRequestToken *dagger.Secret
 }
 
-// Build the serving image (linux/amd64) for a model, smoke-test it and push it to ACR.
-// Returns the pushed image as repository@digest (the form Container Apps accepts).
+// Build the serving image (linux/amd64) for a model, smoke-test it and push it to the
+// registry. Returns the pushed image as repository@digest (the form Container Apps
+// accepts).
 func Publish(
-	ctx context.Context, t Target, source, model *dagger.Directory, baseline *dagger.File,
+	ctx context.Context, r Registry, source, model *dagger.Directory, baseline *dagger.File,
 	testImages *dagger.Directory,
 ) (string, error) {
 	image := serving.Image(source, model, baseline, "linux/amd64")
@@ -62,22 +65,13 @@ func Publish(
 	}
 	fmt.Println(report)
 
-	cred, err := credential(t)
-	if err != nil {
-		return "", fmt.Errorf("create azure credential: %w", err)
-	}
-	acrToken, err := azure.ACRRefreshToken(ctx, http.DefaultClient, cred, t.TenantID, t.Registry)
-	if err != nil {
-		return "", fmt.Errorf("exchange ACR token for %s: %w", t.Registry, err)
-	}
-	acrSecret := dag.SetSecret("acr-refresh-token", acrToken)
-
-	ref := fmt.Sprintf("%s/%s:%s", t.Registry, serveImageRepo, t.Tag)
+	host, _, _ := strings.Cut(r.Repository, "/")
+	ref := r.Repository + ":" + r.Tag
 	pushed, err := image.
-		WithRegistryAuth(t.Registry, acrTokenUser, acrSecret).
+		WithRegistryAuth(host, r.Username, r.Password).
 		Publish(ctx, ref)
 	if err != nil {
-		return "", fmt.Errorf("push to %s failed: %w", t.Registry, err)
+		return "", fmt.Errorf("push to %s failed: %w", host, err)
 	}
 	fmt.Printf("Pushed %s as %s\n", ref, pushed)
 
@@ -87,7 +81,7 @@ func Publish(
 	if !ok {
 		return "", fmt.Errorf("push of %s returned no digest: %s", ref, pushed)
 	}
-	return fmt.Sprintf("%s/%s@%s", t.Registry, serveImageRepo, digest), nil
+	return r.Repository + "@" + digest, nil
 }
 
 // Point the Container App at the image, then verify the deployment: wait until the app
@@ -119,6 +113,11 @@ func Deploy(
 	}
 	updated, err := poller.PollUntilDone(ctx, nil)
 	if err != nil {
+		if strings.Contains(err.Error(), "Authentication failed when pulling") {
+			return "", fmt.Errorf("update container app %s: Azure could not pull %s; the package "+
+				"must be public (GitHub → Packages → model-serve → Package settings → Change "+
+				"visibility): %w", t.ContainerApp, image, err)
+		}
 		return "", fmt.Errorf("update container app %s: %w", t.ContainerApp, err)
 	}
 	appURL, err := azure.URL(updated.ContainerApp)
